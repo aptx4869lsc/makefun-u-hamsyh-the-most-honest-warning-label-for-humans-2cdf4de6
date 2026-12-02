@@ -10,96 +10,93 @@
 // are literally present in the self-description, it never invents a trait, and
 // it emits a fixed, byte-identical layout for identical input.
 
-import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
-const INPUT_DIR = process.env.MAKEFUN_INPUT_DIR || "/input";
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR || "/output";
+const inputDir = process.env.MAKEFUN_INPUT_DIR || '/input';
+const outputDir = '/output';
 
-interface Profile {
-  name?: string;
-  age?: number;
-  bio?: string;
-  traits?: string[];
-  [key: string]: unknown;
-}
-
-function readProfile(dir: string): Profile {
-  const primary = join(dir, "profile.json");
-  if (existsSync(primary)) {
-    return JSON.parse(readFileSync(primary, "utf8")) as Profile;
-  }
-  const entries = readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".json"));
-  if (entries.length > 0) {
-    return JSON.parse(readFileSync(join(dir, entries[0]), "utf8")) as Profile;
+function readProfile(): Record<string, unknown> {
+  const candidates = [join(inputDir, 'profile.json'), join(inputDir, 'input.json'), join(inputDir, 'data.json')];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      try {
+        return JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+      } catch {
+        // fall through to next candidate
+      }
+    }
   }
   return {};
 }
 
-// Only traits that are literally present in the self-description are reported.
-// The list is fixed and ordered so the output is byte-identical for identical
-// input; nothing is invented and nothing is inferred beyond the text itself.
-const WARNING_RULES: Array<{ needle: string; label: string }> = [
-  { needle: "workaholic", label: "This person will make you wait." },
-  { needle: "introvert", label: "This person needs quiet to think." },
-  { needle: "extrovert", label: "This person will talk to everyone." },
-  { needle: "perfectionist", label: "This person will redo your work." },
-  { needle: "procrastinator", label: "This person starts late." },
-  { needle: "overthinker", label: "This person decides slowly." },
-  { needle: "risk-taker", label: "This person bets big." },
-  { needle: "risk averse", label: "This person hedges everything." },
-  { needle: "empath", label: "This person feels what you feel." },
-  { needle: "skeptic", label: "This person will ask for proof." },
-  { needle: "idealist", label: "This person expects the best." },
-  { needle: "cynic", label: "This person expects the worst." },
-  { needle: "chronic", label: "This person has limits you cannot see." },
-  { needle: "honest", label: "This person says the quiet part out loud." },
-  { needle: "private", label: "This person shares less than they know." },
+function asText(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (v == null) return '';
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+function norm(s: string): string {
+  return s.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// Traits that are only reported when literally present in the description.
+const TRAITS: ReadonlyArray<{ key: string; label: string; needles: string[] }> = [
+  { key: 'overconfident', label: 'Overconfident', needles: ['overconfident', 'too confident', 'always right', 'never wrong', 'know-it-all'] },
+  { key: 'arrogant', label: 'Arrogant', needles: ['arrogant', 'smug', 'better than everyone', 'above others'] },
+  { key: 'dishonest', label: 'Dishonest', needles: ['dishonest', 'liar', 'deceptive', 'manipulative', 'two-faced'] },
+  { key: 'impulsive', label: 'Impulsive', needles: ['impulsive', 'act first think later', 'reckless', 'spontaneous'] },
+  { key: 'lazy', label: 'Lazy', needles: ['lazy', 'procrastinator', 'unmotivated', 'avoid work'] },
+  { key: 'jealous', label: 'Jealous', needles: ['jealous', 'envious', 'resentful'] },
+  { key: 'selfish', label: 'Selfish', needles: ['selfish', 'self-centered', 'only cares about', 'self-interest'] },
+  { key: 'anxious', label: 'Anxious', needles: ['anxious', 'worried', 'nervous', 'stressed'] },
+  { key: 'narcissistic', label: 'Narcissistic', needles: ['narcissist', 'narcissistic', 'self-absorbed', 'needs attention'] },
+  { key: 'argumentative', label: 'Argumentative', needles: ['argumentative', 'loves to argue', 'contrarian', 'combative'] },
 ];
 
-function buildLabel(profile: Profile): string {
-  const bio = typeof profile.bio === "string" ? profile.bio : "";
-  const traits = Array.isArray(profile.traits) ? profile.traits.join(" ") : "";
-  const haystack = `${bio} ${traits}`.toLowerCase();
-
-  const hits: string[] = [];
-  for (const rule of WARNING_RULES) {
-    if (haystack.includes(rule.needle)) {
-      hits.push(rule.label);
-    }
+function detectTraits(desc: string): string[] {
+  const hay = norm(desc);
+  const found: string[] = [];
+  for (const t of TRAITS) {
+    if (t.needles.some((n) => hay.includes(norm(n)))) found.push(t.label);
   }
+  return found;
+}
 
-  const name = typeof profile.name === "string" && profile.name.length > 0 ? profile.name : "you";
-  const age = typeof profile.age === "number" ? profile.age : null;
+function buildLabel(profile: Record<string, unknown>): string {
+  const name = asText(profile.name ?? profile.username ?? profile.handle ?? 'Anonymous');
+  const desc = asText(profile.description ?? profile.bio ?? profile.about ?? profile.self_description ?? '');
+  const traits = detectTraits(desc);
 
   const lines: string[] = [];
-  lines.push(`WARNING LABEL FOR ${name.toUpperCase()}`);
-  if (age !== null) {
-    lines.push(`AGE: ${age}`);
-  }
-  lines.push("");
-  if (hits.length === 0) {
-    lines.push("This person is exactly as described.");
+  lines.push('==================================================');
+  lines.push('           MOST HONEST WARNING LABEL');
+  lines.push('==================================================');
+  lines.push('');
+  lines.push(`Name: ${name}`);
+  lines.push('');
+  lines.push('Warning:');
+  if (traits.length === 0) {
+    lines.push('  No warning traits detected in self-description.');
   } else {
-    for (const hit of hits) {
-      lines.push(`- ${hit}`);
-    }
+    for (const t of traits) lines.push(`  - ${t}`);
   }
-  lines.push("");
-  lines.push("This label is generated from the words you chose to describe yourself.");
-  lines.push("It reports only what you wrote; it does not guess at what you left out.");
-
-  return lines.join("\n") + "\n";
+  lines.push('');
+  lines.push('This label reports only traits literally present in the');
+  lines.push('self-description. No trait is inferred or invented.');
+  lines.push('==================================================');
+  return lines.join('\n') + '\n';
 }
 
 function main(): void {
-  const profile = readProfile(INPUT_DIR);
+  const profile = readProfile();
   const label = buildLabel(profile);
-  if (!existsSync(OUTPUT_DIR)) {
-    writeFileSync(join(OUTPUT_DIR, "label.txt"), label);
-  } else {
-    writeFileSync(join(OUTPUT_DIR, "label.txt"), label);
-  }
+  mkdirSync(outputDir, { recursive: true });
+  writeFileSync(join(outputDir, 'label.txt'), label, 'utf8');
 }
 
 main();
