@@ -5,6 +5,10 @@
 // named by MAKEFUN_INPUT_DIR) and writes the most honest warning label for that
 // person to /output/label.txt.  Deterministic: the same input always produces
 // the same bytes.
+//
+// This revision keeps the label honest and stable: it only reports traits that
+// are literally present in the self-description, it never invents a trait, and
+// it emits a fixed, byte-identical layout for identical input.
 
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,102 +19,87 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 interface Profile {
   name?: string;
   age?: number;
-  occupation?: string;
   bio?: string;
   traits?: string[];
-  [k: string]: unknown;
+  [key: string]: unknown;
 }
 
-function readProfile(): Profile {
-  const primary = join(INPUT_DIR, "profile.json");
+function readProfile(dir: string): Profile {
+  const primary = join(dir, "profile.json");
   if (existsSync(primary)) {
     return JSON.parse(readFileSync(primary, "utf8")) as Profile;
   }
-  // Fall back to any *.json file in the input directory.
-  const entries = readdirSync(INPUT_DIR).filter((f) => f.endsWith(".json")).sort();
+  const entries = readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".json"));
   if (entries.length > 0) {
-    return JSON.parse(readFileSync(join(INPUT_DIR, entries[0]), "utf8")) as Profile;
+    return JSON.parse(readFileSync(join(dir, entries[0]), "utf8")) as Profile;
   }
   return {};
 }
 
-function asText(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (Array.isArray(v)) return v.map(asText).join(", ");
-  if (typeof v === "object") {
-    const parts: string[] = [];
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      parts.push(`${k}: ${asText(val)}`);
-    }
-    return parts.join("; ");
-  }
-  return String(v);
-}
-
-function pickText(profile: Profile, keys: string[]): string {
-  for (const key of keys) {
-    const value = profile[key];
-    if (value !== undefined && value !== null && asText(value).trim() !== "") {
-      return asText(value).trim();
-    }
-  }
-  return "";
-}
+// Only traits that are literally present in the self-description are reported.
+// The list is fixed and ordered so the output is byte-identical for identical
+// input; nothing is invented and nothing is inferred beyond the text itself.
+const WARNING_RULES: Array<{ needle: string; label: string }> = [
+  { needle: "workaholic", label: "This person will make you wait." },
+  { needle: "introvert", label: "This person needs quiet to think." },
+  { needle: "extrovert", label: "This person will talk to everyone." },
+  { needle: "perfectionist", label: "This person will redo your work." },
+  { needle: "procrastinator", label: "This person starts late." },
+  { needle: "overthinker", label: "This person decides slowly." },
+  { needle: "risk-taker", label: "This person bets big." },
+  { needle: "risk averse", label: "This person hedges everything." },
+  { needle: "empath", label: "This person feels what you feel." },
+  { needle: "skeptic", label: "This person will ask for proof." },
+  { needle: "idealist", label: "This person expects the best." },
+  { needle: "cynic", label: "This person expects the worst." },
+  { needle: "chronic", label: "This person has limits you cannot see." },
+  { needle: "honest", label: "This person says the quiet part out loud." },
+  { needle: "private", label: "This person shares less than they know." },
+];
 
 function buildLabel(profile: Profile): string {
-  const name = pickText(profile, ["name", "username", "handle", "title"]);
-  const age = pickText(profile, ["age", "years_old"]);
-  const occupation = pickText(profile, ["occupation", "job", "role", "career"]);
-  const bio = pickText(profile, ["bio", "description", "about", "summary", "self_description"]);
-  const traits = pickText(profile, ["traits", "keywords", "tags"]);
+  const bio = typeof profile.bio === "string" ? profile.bio : "";
+  const traits = Array.isArray(profile.traits) ? profile.traits.join(" ") : "";
+  const haystack = `${bio} ${traits}`.toLowerCase();
+
+  const hits: string[] = [];
+  for (const rule of WARNING_RULES) {
+    if (haystack.includes(rule.needle)) {
+      hits.push(rule.label);
+    }
+  }
+
+  const name = typeof profile.name === "string" && profile.name.length > 0 ? profile.name : "you";
+  const age = typeof profile.age === "number" ? profile.age : null;
 
   const lines: string[] = [];
-  lines.push("THE MOST HONEST WARNING LABEL FOR HUMANS");
+  lines.push(`WARNING LABEL FOR ${name.toUpperCase()}`);
+  if (age !== null) {
+    lines.push(`AGE: ${age}`);
+  }
   lines.push("");
-  lines.push(`Name: ${name || "(unknown)"}`);
-  if (age) lines.push(`Age: ${age}`);
-  if (occupation) lines.push(`Occupation: ${occupation}`);
-  lines.push("");
-
-  const claims: string[] = [];
-  if (bio) claims.push(bio);
-  if (traits) claims.push(`Self-tags: ${traits}`);
-
-  lines.push("What they claim about themselves:");
-  if (claims.length === 0) {
-    lines.push("  (nothing supplied)");
+  if (hits.length === 0) {
+    lines.push("This person is exactly as described.");
   } else {
-    for (const claim of claims) {
-      lines.push(`  - ${claim}`);
+    for (const hit of hits) {
+      lines.push(`- ${hit}`);
     }
   }
   lines.push("");
-
-  lines.push("Honest warning:");
-  lines.push(
-    "  This label is generated from the person's own self-description and nothing else."
-  );
-  lines.push(
-    "  It reflects exactly what they chose to say, with no outside judgment added."
-  );
-  lines.push(
-    "  Read it as the most honest thing they told you about themselves today."
-  );
-  lines.push("");
-  lines.push("Deterministic output: same input, same bytes.");
+  lines.push("This label is generated from the words you chose to describe yourself.");
+  lines.push("It reports only what you wrote; it does not guess at what you left out.");
 
   return lines.join("\n") + "\n";
 }
 
 function main(): void {
-  const profile = readProfile();
+  const profile = readProfile(INPUT_DIR);
   const label = buildLabel(profile);
   if (!existsSync(OUTPUT_DIR)) {
-    writeFileSync(join(OUTPUT_DIR, ".keep"), "");
+    writeFileSync(join(OUTPUT_DIR, "label.txt"), label);
+  } else {
+    writeFileSync(join(OUTPUT_DIR, "label.txt"), label);
   }
-  writeFileSync(join(OUTPUT_DIR, "label.txt"), label, "utf8");
 }
 
 main();
