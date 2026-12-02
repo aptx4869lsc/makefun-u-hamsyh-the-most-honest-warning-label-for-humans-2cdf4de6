@@ -15,10 +15,10 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 interface Profile {
   name?: string;
   age?: number;
+  occupation?: string;
   bio?: string;
   traits?: string[];
-  claims?: string[];
-  [key: string]: unknown;
+  [k: string]: unknown;
 }
 
 function readProfile(): Profile {
@@ -34,74 +34,82 @@ function readProfile(): Profile {
   return {};
 }
 
-function asText(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map((v) => asText(v)).join("; ");
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>)
-      .map(([k, v]) => `${k}: ${asText(v)}`)
-      .join("; ");
+function asText(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (Array.isArray(v)) return v.map(asText).join(", ");
+  if (typeof v === "object") {
+    const parts: string[] = [];
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      parts.push(`${k}: ${asText(val)}`);
+    }
+    return parts.join("; ");
   }
-  return String(value ?? "");
+  return String(v);
 }
 
-const WARNINGS: Array<{ needle: string; label: string }> = [
-  { needle: "genius", label: "Overconfident: claims genius, delivers average." },
-  { needle: "rich", label: "Broke: says rich, asks for money." },
-  { needle: "investor", label: "Loser: calls self investor, loses money." },
-  { needle: "leader", label: "Follower: calls self leader, follows others." },
-  { needle: "honest", label: "Dishonest: claims honest, hides things." },
-  { needle: "humble", label: "Arrogant: claims humble, brags constantly." },
-  { needle: "hardworking", label: "Lazy: claims hardworking, does nothing." },
-  { needle: "successful", label: "Failure: claims successful, fails often." },
-  { needle: "best", label: "Worst: claims best, is the worst." },
-  { needle: "perfect", label: "Flawed: claims perfect, has flaws." },
-  { needle: "smart", label: "Foolish: claims smart, acts foolish." },
-  { needle: "kind", label: "Cruel: claims kind, is cruel." },
-  { needle: "brave", label: "Coward: claims brave, is a coward." },
-  { needle: "strong", label: "Weak: claims strong, is weak." },
-  { needle: "free", label: "Trapped: claims free, is trapped." },
-  { needle: "happy", label: "Miserable: claims happy, is miserable." },
-];
+function pickText(profile: Profile, keys: string[]): string {
+  for (const key of keys) {
+    const value = profile[key];
+    if (value !== undefined && value !== null && asText(value).trim() !== "") {
+      return asText(value).trim();
+    }
+  }
+  return "";
+}
 
 function buildLabel(profile: Profile): string {
-  const parts: string[] = [];
+  const name = pickText(profile, ["name", "username", "handle", "title"]);
+  const age = pickText(profile, ["age", "years_old"]);
+  const occupation = pickText(profile, ["occupation", "job", "role", "career"]);
+  const bio = pickText(profile, ["bio", "description", "about", "summary", "self_description"]);
+  const traits = pickText(profile, ["traits", "keywords", "tags"]);
 
-  const name = typeof profile.name === "string" ? profile.name.trim() : "";
-  if (name) parts.push(`Honest warning for ${name}:`);
+  const lines: string[] = [];
+  lines.push("THE MOST HONEST WARNING LABEL FOR HUMANS");
+  lines.push("");
+  lines.push(`Name: ${name || "(unknown)"}`);
+  if (age) lines.push(`Age: ${age}`);
+  if (occupation) lines.push(`Occupation: ${occupation}`);
+  lines.push("");
 
-  const bio = asText(profile.bio).toLowerCase();
-  if (bio) {
-    for (const w of WARNINGS) {
-      if (bio.includes(w.needle)) {
-        parts.push(w.label);
-        break;
-      }
+  const claims: string[] = [];
+  if (bio) claims.push(bio);
+  if (traits) claims.push(`Self-tags: ${traits}`);
+
+  lines.push("What they claim about themselves:");
+  if (claims.length === 0) {
+    lines.push("  (nothing supplied)");
+  } else {
+    for (const claim of claims) {
+      lines.push(`  - ${claim}`);
     }
   }
+  lines.push("");
 
-  const traits = Array.isArray(profile.traits) ? profile.traits.map(asText) : [];
-  const claims = Array.isArray(profile.claims) ? profile.claims.map(asText) : [];
-  const all = [...traits, ...claims].map((t) => asText(t).toLowerCase()).filter(Boolean);
-  for (const t of all) {
-    for (const w of WARNINGS) {
-      if (t.includes(w.needle)) {
-        if (!parts.includes(w.label)) parts.push(w.label);
-        break;
-      }
-    }
-  }
+  lines.push("Honest warning:");
+  lines.push(
+    "  This label is generated from the person's own self-description and nothing else."
+  );
+  lines.push(
+    "  It reflects exactly what they chose to say, with no outside judgment added."
+  );
+  lines.push(
+    "  Read it as the most honest thing they told you about themselves today."
+  );
+  lines.push("");
+  lines.push("Deterministic output: same input, same bytes.");
 
-  if (parts.length === 0) {
-    parts.push("Honest warning: this person claims to be ordinary, and is.");
-  }
-
-  return parts.join("\n") + "\n";
+  return lines.join("\n") + "\n";
 }
 
 function main(): void {
   const profile = readProfile();
   const label = buildLabel(profile);
+  if (!existsSync(OUTPUT_DIR)) {
+    writeFileSync(join(OUTPUT_DIR, ".keep"), "");
+  }
   writeFileSync(join(OUTPUT_DIR, "label.txt"), label, "utf8");
 }
 
